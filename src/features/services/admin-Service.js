@@ -1,6 +1,7 @@
-import { eq, sql } from 'drizzle-orm';
+import { count, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from '../../db/client.js';
-import { matches, news, players, teams, videos } from '../../db/schema.js';
+import { matches, news, notifications, players, teamChanges, teams, videos } from '../../db/schema.js';
+import { lookupTeamsForEvents, summarizeEvent } from '../../core/notifier.js';
 import { badRequest, notFound } from '../../utils/httpError.js';
 
 // Every write below goes through the log_change() trigger, so subscribers are notified
@@ -117,4 +118,53 @@ export const updateMatch = async (id, data) => {
 
 export const deleteMatch = async (id) => {
   one(await db.delete(matches).where(eq(matches.id, id)).returning({ id: matches.id }), 'Match not found');
+};
+
+// ---------------------------------------------------------------------------
+// Admin reads
+// ---------------------------------------------------------------------------
+export const listAllNews = async (teamId) => {
+  await assertTeam(teamId);
+  return db.select().from(news).where(eq(news.teamId, teamId)).orderBy(desc(news.createdAt));
+};
+
+export const listAllVideos = async (teamId) => {
+  await assertTeam(teamId);
+  return db.select().from(videos).where(eq(videos.teamId, teamId)).orderBy(desc(videos.createdAt));
+};
+
+/** Latest outbox rows with a readable summary and how many fans each one notified. */
+export const listChanges = async ({ teamId, limit }) => {
+  const where = teamId
+    ? or(eq(teamChanges.teamId, teamId), sql`${teamChanges.newRow}->>'away_team_id' = ${teamId}`, sql`${teamChanges.oldRow}->>'away_team_id' = ${teamId}`)
+    : undefined;
+  const rows = await db.select().from(teamChanges).where(where).orderBy(desc(teamChanges.id)).limit(limit);
+  if (!rows.length) return [];
+  const counts = await db
+    .select({ eventId: notifications.eventId, n: count() })
+    .from(notifications)
+    .where(inArray(notifications.eventId, rows.map((r) => r.id)))
+    .groupBy(notifications.eventId);
+  const byEvent = new Map(counts.map((c) => [Number(c.eventId), c.n]));
+  const events = rows.map((r) => ({
+    eventId: r.id,
+    entity: r.entity,
+    entityId: r.entityId,
+    teamId: r.teamId,
+    operation: r.operation,
+    before: r.oldRow,
+    after: r.newRow,
+    changedAt: r.changedAt,
+  }));
+  const lookup = await lookupTeamsForEvents(events);
+  return events.map((e) => ({
+    id: e.eventId,
+    entity: e.entity,
+    operation: e.operation,
+    teamId: e.teamId,
+    teamShortName: lookup.get(e.teamId)?.shortName ?? e.after?.short_name ?? e.before?.short_name ?? null,
+    summary: summarizeEvent(e, lookup),
+    notified: byEvent.get(e.eventId) ?? 0,
+    changedAt: e.changedAt,
+  }));
 };

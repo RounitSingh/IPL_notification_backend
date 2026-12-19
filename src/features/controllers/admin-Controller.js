@@ -11,6 +11,9 @@ import {
   videoUpdateSchema,
 } from '../models/content.model.js';
 import { parseId, validate } from '../../utils/validate.js';
+import { badRequest } from '../../utils/httpError.js';
+import { publicUrl } from '../../storage/uploads.js';
+import { changeListQuery } from '../models/common.model.js';
 
 const id = (req) => parseId(req.params.id);
 const noContent = (res) => res.status(204).end();
@@ -68,3 +71,15 @@ export const deleteMatch = async (req, res) => {
   await AdminService.deleteMatch(id(req));
   noContent(res);
 };
+
+// Uploads
+export const uploadFile = async (req, res) => {
+  if (!req.file) throw badRequest('Attach a file in the "file" field');
+  res.status(201).json({ url: publicUrl(req.file.filename), mimetype: req.file.mimetype, size: req.file.size });
+};
+
+// Admin reads: drafts included, and the outbox change log
+export const listNews = async (req, res) => res.json({ news: await AdminService.listAllNews(id(req)) });
+export const listVideos = async (req, res) => res.json({ videos: await AdminService.listAllVideos(id(req)) });
+export const listChanges = async (req, res) =>
+  res.json({ changes: await AdminService.listChanges(validate(changeListQuery, req.query)) });

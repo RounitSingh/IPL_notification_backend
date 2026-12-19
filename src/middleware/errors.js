@@ -17,6 +17,10 @@ export const errorHandler = (err, req, res, _next) => {
   if (err instanceof HttpError) {
     return res.status(err.status).json({ error: err.message, ...(err.details && { details: err.details }) });
   }
+  if (err.name === 'MulterError') {
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'File is too large (max 100 MB)' : err.message;
+    return res.status(400).json({ error: message });
+  }
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Malformed JSON body' });
   }

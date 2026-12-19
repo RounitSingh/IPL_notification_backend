@@ -12,3 +12,8 @@ export const pageQuery = (defaultLimit = 12, maxLimit = 50) =>
   });
 
 export const seasonQuery = z.object({ season: season.optional() });
+
+export const changeListQuery = z.object({
+  teamId: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(30),
+});
